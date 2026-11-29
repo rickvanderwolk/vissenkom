@@ -270,7 +270,7 @@ const fireworks=[]; // Nieuwjaar vuurwerk
 let recentActivity=[];
 let playedAudioEvents=new Set(); // Track welke events al audio hebben afgespeeld
 let plingAudio=null; // Herbruikbaar audio object voor pling geluid
-let lastFed=0;let lastMedicine=0;let feedCooldown=60*60*1000;let medicineCooldown=24*60*60*1000;let fishCounter=1;let lastFrameTs=0;let TOP_N=3;let lastSeenSeq=0;
+let lastFed=0;let feedLevel='ready';let lastMedicine=0;let feedCooldown=60*60*1000;let medicineCooldown=24*60*60*1000;let fishCounter=1;let lastFrameTs=0;let TOP_N=3;let lastSeenSeq=0;
 let lightsOn=true;let lightRaw=1;let lightLevel=1;let discoOn=false;let pumpOn=false;let heatingOn=true;const pumpPos={x:0,y:0};let pumpJustOnUntil=0;
 let discoBall={x:0,y:0,targetY:0,rotation:0,deployed:false,deployStart:0,deployDuration:2500,undeploying:false,undeployStart:0};
 let fishingRod={x:0,y:0,targetY:0,deployed:false,deployStart:0,deployDuration:2000,state:'idle',caughtFish:null,reelingStart:0,showCatchStart:0,baitSwing:0,retractStart:0};
@@ -5499,6 +5499,7 @@ function getBehaviorEmoji(behaviorState, fish) {
     case 'wall_following': return '🧱';
     case 'resting': return '💤';
     case 'surface_swimming': return '⬆️';
+    case 'hungry': return '🍽️';
     case 'schooling': return '👥';
     case 'playful': return '🎉';
     case 'energetic': return '⚡';
@@ -5578,6 +5579,15 @@ function handleSurfaceSwimming(f) {
   const targetY = 40 + rand(-10, 20);
   const targetX = f.x + rand(-40, 40);
   steerTowards(f, targetX, targetY, 0.03);
+}
+
+// Hongerige vis: wacht net onder het oppervlak op voer. Remt daar af in plaats van ertegenaan
+// te zwemmen, want een botsing met het oppervlak zet het gedrag terug op normaal (onrustig).
+function handleHungry(f){
+  if(f.hungryY===undefined)f.hungryY=rand(25,60);
+  const ty=fishTopY(f)+f.hungryY;
+  steerTowards(f,f.x+rand(-40,40),ty,0.03);
+  if(f.y<ty+50&&f.vy<0)f.vy*=0.8;
 }
 
 function applySchoolingCache(f){
@@ -6123,6 +6133,8 @@ function handlePlaying(f) {
   }
 }
 
+// Gedrag dat een vis met veel honger niet meer doet
+const HUNGER_SKIPS=new Set(['playful','energetic','jumping','dancing','curious','territorial','hunting']);
 function updateFish(f,dt,now){
   let target=null;if(foods.length>0){let best=1e9;for(const p of foods){const d=(p.x-f.x)**2+(p.y-f.y)**2;if(d<best){best=d;target=p}}}
   const hp=healthPct(f,now);
@@ -6311,6 +6323,20 @@ function updateFish(f,dt,now){
         f.behaviorTimer = Math.floor(rand(120, 480)); // 2-8 seconds
         f.wallFollowTarget = null;
       }
+
+      // Honger (zelfde status als het QR-bordje, zie feedStatus): een deel van de vissen zwemt
+      // naar de oppervlakte en wacht daar op voer. Bij veel honger vaker, en geen speels
+      // gedrag meer maar traag rondhangen. Na het voeren gaat voer zoeken voor alles.
+      const hungryChance=feedLevel==='danger'?0.55:feedLevel==='warn'?0.3:0;
+      if(hungryChance&&Math.random()<hungryChance){
+        f.behaviorState='hungry';
+        f.behaviorTimer=Math.floor(rand(360,900)); // 6-15 seconds
+        f.wallFollowTarget=null;
+      } else if(feedLevel==='danger'&&HUNGER_SKIPS.has(f.behaviorState)){
+        f.behaviorState='lazy';
+        f.behaviorTimer=Math.floor(rand(300,900));
+        f.wallFollowTarget=null;
+      }
     }
 
     // Execute current behavior
@@ -6326,6 +6352,9 @@ function updateFish(f,dt,now){
         break;
       case 'surface_swimming':
         handleSurfaceSwimming(f);
+        break;
+      case 'hungry':
+        handleHungry(f);
         break;
       case 'schooling':
         // Reduce O(n²) schooling frequency on lower performance, reuse cached forces on skipped frames
@@ -6878,8 +6907,8 @@ function updateQRWithCode(accessCode) {
 
 // ---- QR-bordje in de kom (uiStyle 'minimal') -------------------------------------------
 // Een houten bordje op een paaltje in het zand, linksonder, zoals een decoratiebordje in een
-// aquarium. Met de QR-code (zelfde link als het QR-blok), "Voeg je vis toe" en of je kunt
-// voeren (dan is de voer-pil onderin niet nodig). Wordt alleen opnieuw opgebouwd als de code
+// aquarium. Met de QR-code (zelfde link als het QR-blok), "Voeg je vis toe" en de voerstatus
+// (dan is de voer-pil onderin niet nodig). Wordt alleen opnieuw opgebouwd als de code
 // of de voertekst verandert, en verder als plaatje getekend. Het staat achter de vissen zoals de andere
 // bodemdecoraties (anders zwemmen vissen er "door het zand" achterlangs), dus vissen zwemmen
 // er gewoon voor langs. Planten en decoraties blijven uit de buurt van het bordje.
@@ -6887,7 +6916,7 @@ let qrSignOn=false;let qrSignUrl='';let qrSignQr=null;let qrSignQrBounds=null;le
 // Vissen om de QR-code heen laten zwemmen. Tijdelijk uit: het werkt, maar het wegduwen
 // voelde onrustig. Zet op true om het weer aan te zetten.
 const QR_SIGN_FISH_AVOID=false;
-const QR_SIGN_QR=140,QR_SIGN_BORDER=12,QR_SIGN_PAD=10,QR_SIGN_CAPTION=28,QR_SIGN_FEED=20,QR_SIGN_POST=70;
+const QR_SIGN_QR=140,QR_SIGN_BORDER=12,QR_SIGN_PAD=10,QR_SIGN_CAPTION=28,QR_SIGN_FEED=34,QR_SIGN_POST=70;
 function renderQrSign(url){
   qrSignUrl=url;
   if(!qrSignQr)qrSignQr=document.createElement('canvas');
@@ -6926,10 +6955,17 @@ function buildQrSign(){
   g.drawImage(qrSignQr,b.x,b.y,b.w,b.h,px+(plateW-b.w)/2,py+QR_SIGN_PAD+(QR_SIGN_QR-b.h)/2,b.w,b.h);
   g.fillStyle='#5a3a1a';g.font='700 14px system-ui,Segoe UI,Roboto,Arial';g.textAlign='center';g.textBaseline='middle';
   g.fillText('Voeg je vis toe 🐟',px+plateW/2,py+QR_SIGN_PAD+QR_SIGN_QR+QR_SIGN_CAPTION/2);
-  // Voeren: opvallend als het kan, zacht met de wachttijd als het nog niet kan
-  const feedY=py+QR_SIGN_PAD+QR_SIGN_QR+QR_SIGN_CAPTION+QR_SIGN_FEED/2-4;
-  if(qrSignFeed==='ready'){g.fillStyle='#c0502a';g.font='700 13px system-ui,Segoe UI,Roboto,Arial';g.fillText('🍤 Voeren kan nu!',px+plateW/2,feedY)}
-  else if(qrSignFeed){g.fillStyle='#8f7152';g.font='600 12px system-ui,Segoe UI,Roboto,Arial';g.fillText(`🍤 Voeren over ${qrSignFeed}`,px+plateW/2,feedY)}
+  // Voerstatus (zie feedStatus): bovenste regel of je kunt voeren (rood bij honger), eronder
+  // klein hoe lang het geleden is. Lange tekst krimpt tot hij op het plaatje past.
+  const feedY=py+QR_SIGN_PAD+QR_SIGN_QR+QR_SIGN_CAPTION+6;
+  if(qrSignFeed){
+    const [level,text,sub]=qrSignFeed.split('|');
+    const fit=(t,weight,size)=>{g.font=`${weight} ${size}px system-ui,Segoe UI,Roboto,Arial`;while(size>9&&g.measureText(t).width>plateW-8){size--;g.font=`${weight} ${size}px system-ui,Segoe UI,Roboto,Arial`}};
+    g.fillStyle=level==='warn'||level==='danger'?'#b3261e':level==='ready'?'#c0502a':'#8f7152';
+    fit(text,level==='cooldown'?600:700,level==='cooldown'?12:13);
+    g.fillText(text,px+plateW/2,feedY);
+    if(sub){g.fillStyle='#8f7152';fit(sub,500,11);g.fillText(sub,px+plateW/2,feedY+16)}
+  }
   // Spijkertjes in de hoeken
   g.fillStyle='#3d2510';
   for(const [nx,ny] of [[ox+6,oy+6],[ox+bw-6,oy+6],[ox+6,oy+bh-6],[ox+bw-6,oy+bh-6]]){g.beginPath();g.arc(nx,ny,2,0,Math.PI*2);g.fill()}
@@ -8952,20 +8988,38 @@ function drawRaceWinnerPopup(time) {
   ctx.restore();
 }
 
+// Voerstatus voor de voer-pil en het QR-bordje: of je nu kunt voeren, en hoe lang het
+// geleden is. Binnen de wachttijd kan het niet; daarna wordt het dringender naarmate de vissen
+// meer honger hebben. De grenzen volgen uit hungerRate (verlies per 10 minuten), zodat ze
+// meeschalen met de config.
+const FEED_WARN_LOSS=35,FEED_DANGER_LOSS=60; // procent health verloren aan honger sinds het voeren
+function feedAgoLabel(ms){
+    const h=Math.floor(ms/3600000);
+    if(h<24)return `${h} uur geleden`;
+    const d=Math.floor(h/24);
+    return `${d} ${d===1?'dag':'dagen'} geleden`;
+}
+function feedStatus(now){
+    // Nog nooit gevoerd (of de state is nog niet binnen): gewoon "kan", geen paniek
+    if(!lastFed)return{level:'ready',text:'🍤 Voeren kan!',sub:'',pill:'🍤 Voeren kan!'};
+    const since=now-lastFed;
+    if(since<FEED_CD){const wait=`weer over ${ageLabelMS(FEED_CD-since)}`;
+        return{level:'cooldown',text:'🍤 Net gevoerd',sub:wait,pill:`🍤 Net gevoerd · ${wait}`}}
+    const loss=since/600000*(appConfig.hungerRate??0.167);
+    const level=loss>=FEED_DANGER_LOSS?'danger':loss>=FEED_WARN_LOSS?'warn':'ready';
+    const text=level==='danger'?'🍤 Help, wij hebben honger!':level==='warn'?'🍤 Wij hebben honger!':'🍤 Voeren kan!';
+    const sub=`laatst ${feedAgoLabel(since)}`;
+    return{level,text,sub,pill:`${text} · ${sub}`};
+}
 function updateCooldown(){
     const cd=document.getElementById('cooldown');
-    const left=Math.max(0,FEED_CD-(Date.now()-lastFed));
-
-    qrSignFeed=left<=0?'ready':ageLabelMS(left); // ook op het QR-bordje
-    if(left<=0){
-        cd.textContent='🍤 Voeren: beschikbaar';
-        cd.classList.add('ready');
-    } else {
-        // Better time formatting like ageLabelMS
-        const timeText = ageLabelMS(left);
-        cd.textContent=`🍤 Voeren: over ${timeText}`;
-        cd.classList.remove('ready');
-    }
+    const st=feedStatus(Date.now());
+    feedLevel=st.level; // ook voor het hongergedrag van de vissen
+    qrSignFeed=[st.level,st.text,st.sub].join('|'); // ook op het QR-bordje; wordt alleen herbouwd als dit verandert
+    cd.textContent=st.pill;
+    cd.classList.toggle('ready',st.level==='ready');
+    cd.classList.toggle('status-warn',st.level==='warn');
+    cd.classList.toggle('status-danger',st.level==='danger');
 }
 
 function updateStatusBar(){
