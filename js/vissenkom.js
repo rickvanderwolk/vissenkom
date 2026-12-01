@@ -6840,12 +6840,7 @@ function updateQRWithCode(accessCode) {
 
   console.log('📱 Generating local QR code for URL:', controllerUrl);
 
-  // Show canvas and hide any existing img
   el.style.display = 'block';
-  const existingImg = el.parentNode.querySelector('.qr-img');
-  if (existingImg) {
-    existingImg.style.display = 'none';
-  }
 
   // Configure QR code options
   const qrOptions = {
@@ -6891,17 +6886,16 @@ function updateQRWithCode(accessCode) {
     el.style.opacity = '1';
     el.style.filter = 'none';
 
-    // Style the canvas - override CSS to match external QR size
+    // Style the canvas - override CSS with a fixed size
     el.style.borderRadius = '6px';
     el.style.boxShadow = '0 4px 12px rgba(0,0,0,.25)';
     el.style.background = '#fff';
-    el.style.width = '200px';  // Fixed width to match external QR
-    el.style.height = '200px'; // Fixed height to match external QR
+    el.style.width = '200px';
+    el.style.height = '200px';
 
   } catch (error) {
+    // No external fallback: the link holds the access code and must not leave this page
     console.error('❌ Local QR generation failed:', error);
-    // Fallback to old method if local generation fails
-    fallbackToExternalQR(el, controllerUrl, accessCode);
   }
 }
 
@@ -7009,23 +7003,6 @@ function drawQrSign(){
 }
 
 // Fallback function for external QR generation (backup)
-function fallbackToExternalQR(canvas, controllerUrl, accessCode) {
-  console.log('🔄 Falling back to external QR service...');
-
-  canvas.style.display = 'none';
-  let img = canvas.parentNode.querySelector('.qr-img');
-  if (!img) {
-    img = document.createElement('img');
-    img.className = 'qr-img';
-    img.style.cssText = 'display: block; width: 200px; height: 200px; margin: 0 auto; border-radius: 6px; box-shadow: 0 4px 12px rgba(0,0,0,.25); background: #fff';
-    canvas.parentNode.insertBefore(img, canvas);
-  }
-
-  img.style.display = 'block';
-  img.src = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(controllerUrl)}&t=${Date.now()}`;
-  img.alt = 'QR Code naar Controller';
-}
-
 // WebSocket connection for receiving commands
 let ws = null;
 let currentVersion = null; // Store current version to detect changes
