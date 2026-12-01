@@ -52,3 +52,5 @@ body.perf-lite .panel,body.perf-lite .pill{backdrop-filter:none}
 body.perf-lite.dark .panel,body.perf-lite.ui-minimal .panel,
 body.perf-lite.dark .pill:not(.status-warn):not(.status-danger),
 body.perf-lite.ui-minimal .pill:not(.status-warn):not(.status-danger){background:rgba(0,0,0,.55)}
+body.perf-lite.light:not(.ui-minimal) .panel,
+body.perf-lite.light:not(.ui-minimal) .pill:not(.status-warn):not(.status-danger){background:rgba(255,255,255,.9)}
