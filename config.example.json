@@ -12,6 +12,8 @@
   "uiStyle": "classic",
   "// uiStyle": "'classic': name cards on the fish, top banner, QR panel and all side lists. 'minimal': compact name, health dots and age text above the fish, no banner and no side lists, the QR code on a wooden sign in the tank that also shows the feeding status, and only the relevant status pills",
   "// showPanels": "Optional: show or hide individual side lists regardless of uiStyle, e.g. { \"activity\": true } to show the activity list in minimal. Keys: newest, stars, legends, memorial, activity, version. Lists you leave out follow the style (on in classic, off in minimal)",
+  "quality": "auto",
+  "// quality": "'auto' (default): the display picks a level from its measured frame rate. 'verylow', 'low', 'medium' or 'high': keep that level. The two lowest levels drop the blur behind panels and limit the canvas to 1280 ('verylow') or 1920 ('low') pixels wide",
   "hungerRate": 0.167,
   "// hungerRate": "Health loss per 10 min from hunger (default: 0.167, ~4 days to die)",
   "diseaseRate": 0.083,

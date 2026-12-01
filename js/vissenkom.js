@@ -51,9 +51,32 @@ let upgradeCost=[0,0,0,0];    // measured FPS drop caused by running at this lev
 let upgradeRetryAt=[0,0,0,0]; // don't retry this level before this timestamp
 let lastCostDecay=Date.now();
 let pendingUpgrade=null;      // {level,fpsBefore,at} — an upgrade still on probation
+// Fixed level from config.quality ('verylow'|'low'|'medium'|'high'); null = adapt to the FPS
+let fixedPerfLevel=null;
+function setQualityFromConfig(quality){
+  const level=PERF_PROFILES.findIndex(p=>p.quality===quality);
+  fixedPerfLevel=level>=0?level:null;
+  if(fixedPerfLevel!==null&&fixedPerfLevel!==currentPerfLevel)applyPerfLevel(fixedPerfLevel);
+}
+// The two lowest levels also give up things that cost per pixel rather than per object:
+// the blur behind panels and pills (CSS class perf-lite) and canvas resolution.
+const RENDER_MAX_WIDTH=[1280,1920,Infinity,Infinity]; // index = level
+// Size of the canvas in CSS pixels; all drawing uses these. The canvas itself can hold
+// fewer pixels (renderScale < 1) and is then stretched to this size by the browser.
+let fullW=0,fullH=0,renderScale=1;
+function applyRenderScale(){
+  fullW=cv.clientWidth;fullH=cv.clientHeight;
+  renderScale=Math.min(1,RENDER_MAX_WIDTH[currentPerfLevel]/Math.max(1,fullW));
+  const pw=Math.max(1,Math.round(fullW*renderScale));const ph=Math.max(1,Math.round(fullH*renderScale));
+  // Setting the size clears the canvas and resets its state, so only do it on a change
+  if(cv.width!==pw||cv.height!==ph){cv.width=pw;cv.height=ph}
+  ctx.setTransform(pw/Math.max(1,fullW),0,0,ph/Math.max(1,fullH),0,0);
+}
 function applyPerfLevel(level){
   currentPerfLevel=level;
   performanceProfile=PERF_PROFILES[currentPerfLevel];
+  document.body.classList.toggle('perf-lite',level<=1);
+  applyRenderScale();
   // Drop the measurement window: it still holds ~10s of the previous level and
   // would otherwise make the next decision on stale data (which is what made the
   // quality flip back and forth around a threshold).
@@ -61,6 +84,7 @@ function applyPerfLevel(level){
   framesAtTarget=0;lastTargetLevel=-1;
 }
 function updatePerformanceProfile(){
+  if(fixedPerfLevel!==null)return;
   const now=Date.now();
   // Slowly forget measured costs, so a kom that genuinely got lighter (fish died,
   // disco off, other theme) can earn its quality back instead of being stuck.
@@ -235,10 +259,8 @@ function releaseParticle(p){
 }
 
 function resize(){
-  const fullW=cv.clientWidth;
-  const fullH=cv.clientHeight;
-  cv.width=fullW;
-  cv.height=fullH;
+  document.body.classList.toggle('perf-lite',currentPerfLevel<=1);
+  applyRenderScale();
   W=fullW-(viewportConfig.offsetLeft+viewportConfig.offsetRight);
   H=fullH-(viewportConfig.offsetTop+viewportConfig.offsetBottom);
   pumpPos.x=W-70; // Altijd initialiseren voor champagnefles
@@ -1248,8 +1270,8 @@ function drawCatchPopup(time){
   const neededH=18+30+visBannerHoogte+20+30+18;
   const boxH=Math.max(minBoxH,Math.min(maxBoxH,neededH));
 
-  const boxX=(cv.width-boxW)/2;
-  const boxY=(cv.height-boxH)/2;
+  const boxX=(fullW-boxW)/2;
+  const boxY=(fullH-boxH)/2;
   const pad=18; // Padding boven/onder voor balans
 
   // Subtiele schaduw zoals panelen
@@ -1341,13 +1363,13 @@ function drawErrorPopup(){
 
   // Donkere overlay over hele canvas
   ctx.fillStyle='rgba(0,0,0,0.5)';
-  ctx.fillRect(0,0,cv.width,cv.height);
+  ctx.fillRect(0,0,fullW,fullH);
 
   // Popup box (centered) - zelfde stijl als catch popup
   const boxW=Math.min(400,W*0.6);
   const boxH=160;
-  const boxX=(cv.width-boxW)/2;
-  const boxY=(cv.height-boxH)/2;
+  const boxX=(fullW-boxW)/2;
+  const boxY=(fullH-boxH)/2;
   const pad=20;
 
   // Subtiele schaduw
@@ -1741,6 +1763,37 @@ function bounceOffWalls(f){
   }
 }
 
+const christmasGlowSprites={};
+function christmasGlowSprite(color){
+  let c=christmasGlowSprites[color];
+  if(c)return c;
+  c=christmasGlowSprites[color]=document.createElement('canvas');c.width=c.height=50;
+  const g=c.getContext('2d');
+  const grad=g.createRadialGradient(25,25,0,25,25,25);
+  grad.addColorStop(0,color);grad.addColorStop(0.4,`${color}99`);grad.addColorStop(1,'rgba(0,0,0,0)');
+  g.fillStyle=grad;g.beginPath();g.arc(25,25,25,0,Math.PI*2);g.fill();
+  return c;
+}
+// Outside disco mode a lamp's beam keeps its shape and colour; only its strength changes
+// (light fading, Halloween flicker). So the beam is drawn once at strength 1 into a sprite
+// and copied each frame with the strength as alpha, instead of filling a tall gradient.
+function lampBeamSprite(L,hue,hue2,wTop,wBottom,yBottom){
+  const key=hue+'|'+hue2+'|'+wTop+'|'+wBottom+'|'+yBottom;
+  if(L.beamSprite&&L.beamSpriteKey===key)return L.beamSprite;
+  const w=Math.ceil(wBottom*2)+2;const h=Math.ceil(yBottom);
+  let c=L.beamSprite;
+  if(!c||c.width!==w||c.height!==h){c=document.createElement('canvas');c.width=w;c.height=h}
+  const g=c.getContext('2d');
+  g.clearRect(0,0,w,h);
+  const grad=g.createLinearGradient(0,0,0,yBottom);
+  grad.addColorStop(0,`hsla(${hue},95%,78%,0.2)`);
+  grad.addColorStop(0.35,`hsla(${hue2},95%,72%,0.14)`);
+  grad.addColorStop(1,'rgba(0,0,0,0)');
+  const cx=w/2;
+  g.fillStyle=grad;g.beginPath();g.moveTo(cx-wTop,0);g.lineTo(cx+wTop,0);g.lineTo(cx+wBottom,yBottom);g.lineTo(cx-wBottom,yBottom);g.closePath();g.fill();
+  L.beamSprite=c;L.beamSpriteKey=key;
+  return c;
+}
 function drawLamps(time){
   const lv=lightLevel;
   if(lv<=0.001)return;
@@ -1802,15 +1855,8 @@ function drawLamps(time){
         ctx.ellipse(lx,ly+20,5,7,0,0,Math.PI*2);
         ctx.fill();
 
-        // Warm glow effect
-        const glowGrad=ctx.createRadialGradient(lx,ly+20,0,lx,ly+20,25);
-        glowGrad.addColorStop(0,color);
-        glowGrad.addColorStop(0.4,`${color}99`);
-        glowGrad.addColorStop(1,'rgba(0,0,0,0)');
-        ctx.fillStyle=glowGrad;
-        ctx.beginPath();
-        ctx.arc(lx,ly+20,25,0,Math.PI*2);
-        ctx.fill();
+        // Warm glow effect (one sprite per colour, reused for every light and frame)
+        ctx.drawImage(christmasGlowSprite(color),lx-25,ly-5);
 
         ctx.globalAlpha=lv;
       }
@@ -1824,6 +1870,7 @@ function drawLamps(time){
   // Disco effecten blijven actief zolang disco aan is OF ball aan het undeployen is
   const discoActive=discoOn||discoBall.undeploying;
   const discoMultiplier=discoActive?2.0:1; // 2x groter in disco mode!
+  const liteQuality=currentPerfLevel<=1;
   for(const L of lamps){
     const flicker=flickerEffect(L,time);
     const hue=lampHueFor(L,time);
@@ -1836,16 +1883,25 @@ function drawLamps(time){
     ctx.globalCompositeOperation='source-over';
     const beamShift=discoActive?140:(getThemeConfig().lampHueShift!==undefined?getThemeConfig().lampHueShift:140);
     const hue2=(hue+beamShift)%360;const hue3=(hue+220)%360;
-    const beamGrad=ctx.createLinearGradient(L.x,0,L.x,H*0.9);
-    const alphaBoost=discoActive?1.4:1; // Meer alpha in disco mode
-    beamGrad.addColorStop(0,`hsla(${hue},95%,78%,${0.2*intensity*stro*alphaBoost})`);
-    beamGrad.addColorStop(0.35,`hsla(${hue2},95%,72%,${0.14*intensity*stro*alphaBoost})`);
-    if(discoActive)beamGrad.addColorStop(0.7,`hsla(${hue3},95%,65%,${0.1*intensity*stro*alphaBoost})`);
-    beamGrad.addColorStop(1,'rgba(0,0,0,0)');
     const wTop=L.width*0.55*discoMultiplier;const wBottom=L.width*1.1*discoMultiplier;const yBottom=H*0.9;
     L.beam={wTop,wBottom,intensity:intensity*stro}; // voor de stofjes in de bundel
-    ctx.fillStyle=beamGrad;ctx.beginPath();ctx.moveTo(L.x-wTop,0);ctx.lineTo(L.x+wTop,0);ctx.lineTo(L.x+wBottom,yBottom);ctx.lineTo(L.x-wBottom,yBottom);ctx.closePath();ctx.fill();
-    const stripes=discoActive?6:3; // Meer stripes in disco mode!
+    if(discoActive){
+      // Disco: the colours shift every frame, so the beam is drawn live
+      const beamGrad=ctx.createLinearGradient(L.x,0,L.x,H*0.9);
+      const alphaBoost=1.4; // Meer alpha in disco mode
+      beamGrad.addColorStop(0,`hsla(${hue},95%,78%,${0.2*intensity*stro*alphaBoost})`);
+      beamGrad.addColorStop(0.35,`hsla(${hue2},95%,72%,${0.14*intensity*stro*alphaBoost})`);
+      beamGrad.addColorStop(0.7,`hsla(${hue3},95%,65%,${0.1*intensity*stro*alphaBoost})`);
+      beamGrad.addColorStop(1,'rgba(0,0,0,0)');
+      ctx.fillStyle=beamGrad;ctx.beginPath();ctx.moveTo(L.x-wTop,0);ctx.lineTo(L.x+wTop,0);ctx.lineTo(L.x+wBottom,yBottom);ctx.lineTo(L.x-wBottom,yBottom);ctx.closePath();ctx.fill();
+    }else if(intensity>0){
+      const sprite=lampBeamSprite(L,hue,hue2,wTop,wBottom,yBottom);
+      ctx.globalAlpha=Math.min(1,intensity);
+      ctx.drawImage(sprite,L.x-sprite.width/2,0);
+      ctx.globalAlpha=1;
+    }
+    // The thin moving stripes inside the beam are left out on the two lowest quality levels
+    const stripes=liteQuality?0:discoActive?6:3; // Meer stripes in disco mode!
     for(let i=0;i<stripes;i++){
       const p=i/stripes;const localPhase=L.stripePhase+i*0.9;const stripeX=L.x+(p-0.5)*L.width*0.8*discoMultiplier;
       const stripeW=L.width*(0.04+0.02*Math.sin(time*(discoActive?2:1.2)+localPhase))*discoMultiplier;
@@ -2292,9 +2348,13 @@ function drawFallingLeaves(layer){
 
 function drawSandBottom(time){
   // Tijdens het aan/uit gaan van het licht liggen beide versies over elkaar
-  if(lightLevel<1)ctx.drawImage(sandLayer(false,time),0,0);
-  if(lightLevel>0){ctx.globalAlpha=lightLevel;ctx.drawImage(sandLayer(true,time),0,0);ctx.globalAlpha=1}
+  const y=H-SAND_STRIP_H;
+  if(lightLevel<1)ctx.drawImage(sandLayer(false,time),0,y);
+  if(lightLevel>0){ctx.globalAlpha=lightLevel;ctx.drawImage(sandLayer(true,time),0,y);ctx.globalAlpha=1}
 }
+// The sand only covers the bottom of the tank (70px plus waves of at most 16px), so its
+// cache is a strip of that height instead of a canvas the size of the whole tank.
+const SAND_STRIP_H=90;
 const sandCaches={};
 function sandLayer(on,time){
   // Cache sand to offscreen canvas, redraw every ~100ms for subtle wave animation
@@ -2307,12 +2367,15 @@ function sandLayer(on,time){
   // Wil je de golf wel zien bewegen, verhoog dan time*0.003 in renderSandToCanvas.
   const timeKey=Math.floor(time); // Herteken hoogstens 1x per seconde (time is t/60)
   if(!sandCanvas||sc.key!==sandKey||timeKey!==sc.time){
-    if(!sandCanvas||sandCanvas.width!==W||sandCanvas.height!==H){
+    if(!sandCanvas||sandCanvas.width!==W){
       sandCanvas=sc.canvas=document.createElement('canvas');
-      sandCanvas.width=W;sandCanvas.height=H;
+      sandCanvas.width=W;sandCanvas.height=SAND_STRIP_H;
       sandCtx=sc.ctx=sandCanvas.getContext('2d');
     }
-    sandCtx.clearRect(0,0,W,H);
+    sandCtx.setTransform(1,0,0,1,0,0);
+    sandCtx.clearRect(0,0,W,SAND_STRIP_H);
+    // renderSandToCanvas draws in tank coordinates; shift them into the strip
+    sandCtx.setTransform(1,0,0,1,0,SAND_STRIP_H-H);
     renderSandToCanvas(sandCtx,time,on);
     sc.key=sandKey;
     sc.time=timeKey;
@@ -2844,8 +2907,6 @@ function drawWaterSurface(time){
 }
 
 function clearFrame(time){
-  const fullW=cv.width;
-  const fullH=cv.height;
   // Fill entire canvas with black first
   ctx.fillStyle='#000';
   ctx.fillRect(0,0,fullW,fullH);
@@ -5285,17 +5346,30 @@ function drawFish(f,t,now){
     f._labelCache={l1:label1,l2:label2,tw1,tw2};
   }
   const tw1=f._labelCache.tw1;const tw2=f._labelCache.tw2;
-  const lw=Math.max(90,Math.max(tw1,tw2)+pad*2);
+  const lw=Math.ceil(Math.max(90,Math.max(tw1,tw2)+pad*2));
   const lh=50;
   const lx=Math.round(clamp(f.x-lw/2,6,W-lw-6));const ly=Math.round(f.y-Math.max(s*2.0,65));
-  ctx.fillStyle=`rgba(255,255,255,${labelAlpha})`;roundRect(lx,ly,lw,lh,12);ctx.fill();
-  ctx.fillStyle=lightsOn?'#2d5f5f':'#4a7c7c';ctx.textBaseline='top';
-  ctx.font=nameFont;ctx.fillText(label1,Math.round(lx+pad),Math.round(ly+6));
-  const barW=lw-pad*2;const barH=6;const bx=Math.round(lx+pad);const by=Math.round(ly+24);
-  ctx.fillStyle='rgba(50,50,50,0.6)';ctx.fillRect(bx,by,barW,barH);
-  ctx.fillStyle=hp>50?'#3ecf5c':hp>25?'#f2c94c':'#eb5757';
-  ctx.fillRect(bx,by,Math.round((hp/100)*barW),barH);
-  ctx.font=ageFont;ctx.fillStyle=lightsOn?'#4a7c7c':'#6a9c9c';ctx.fillText(label2,Math.round(lx+pad),Math.round(ly+34));
+  // The card only changes when its text, health bar or the light changes, so it is drawn
+  // once into a sprite and copied each frame instead of laying out text every frame.
+  const barW=lw-pad*2;const barFill=Math.round((hp/100)*barW);
+  const barCol=hp>50?'#3ecf5c':hp>25?'#f2c94c':'#eb5757';
+  const key=label1+'|'+label2+'|'+barFill+barCol+(lightsOn?1:0)+Math.round(labelAlpha*100);
+  let sp=f._labelSprite;
+  if(!sp||sp.key!==key){
+    let lc=sp&&sp.cv;
+    if(!lc||lc.width!==lw){lc=document.createElement('canvas');lc.width=lw;lc.height=lh}
+    const g=lc.getContext('2d');
+    g.clearRect(0,0,lw,lh);
+    g.fillStyle=`rgba(255,255,255,${labelAlpha})`;
+    g.beginPath();g.moveTo(12,0);g.arcTo(lw,0,lw,lh,12);g.arcTo(lw,lh,0,lh,12);g.arcTo(0,lh,0,0,12);g.arcTo(0,0,lw,0,12);g.closePath();g.fill();
+    g.fillStyle=lightsOn?'#2d5f5f':'#4a7c7c';g.textBaseline='top';
+    g.font=nameFont;g.fillText(label1,pad,6);
+    g.fillStyle='rgba(50,50,50,0.6)';g.fillRect(pad,24,barW,6);
+    g.fillStyle=barCol;g.fillRect(pad,24,barFill,6);
+    g.font=ageFont;g.fillStyle=lightsOn?'#4a7c7c':'#6a9c9c';g.fillText(label2,pad,34);
+    sp=f._labelSprite={cv:lc,key};
+  }
+  ctx.drawImage(sp.cv,lx,ly);
 }
 
 function roundRect(x,y,w,h,r){ctx.beginPath();ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath()}
@@ -5441,7 +5515,7 @@ function drawCompactLabel(f,s,hp,now){
   if(!c||c.name!==name||c.info!==info){
     ctx.font=COMPACT_NAME_FONT;const wName=ctx.measureText(name).width;
     ctx.font=COMPACT_INFO_FONT;const wInfo=ctx.measureText(info).width;
-    f._compactLabel={name,info,wName,wInfo,lift:c?c.lift:undefined};
+    f._compactLabel={name,info,wName,wInfo,lift:c?c.lift:undefined,nameSprite:c?c.nameSprite:null,infoSprite:c?c.infoSprite:null};
   }
   const L=f._compactLabel;
 
@@ -5461,15 +5535,28 @@ function drawCompactLabel(f,s,hp,now){
   const x2=Math.round(clamp(f.x-L.wInfo/2,8,W-L.wInfo-8));
   nameY=Math.round(nameY);infoY=Math.round(infoY);
 
+  // Outlined text is costly to draw, so both lines are kept as sprites that are only
+  // redrawn when their text or colour changes.
+  const nameCol=hp<=25?'#ff8a80':hp<=50||sick?'#ffd166':'#fff';
+  if(L.nameKey!==name+nameCol){L.nameSprite=compactTextSprite(L.nameSprite,name,COMPACT_NAME_FONT,13,3,nameCol,L.wName);L.nameKey=name+nameCol}
+  if(L.infoKey!==info){L.infoSprite=compactTextSprite(L.infoSprite,info,COMPACT_INFO_FONT,11,2.5,'rgba(255,255,255,0.7)',L.wInfo);L.infoKey=info}
   ctx.save();
   ctx.globalAlpha=lit(0.95,0.8);
-  ctx.textBaseline='middle';ctx.lineJoin='round';ctx.strokeStyle='rgba(5,20,30,0.6)';
-  ctx.font=COMPACT_NAME_FONT;ctx.lineWidth=3;ctx.strokeText(name,x1,nameY);
-  ctx.fillStyle=hp<=25?'#ff8a80':hp<=50||sick?'#ffd166':'#fff';ctx.fillText(name,x1,nameY);
+  ctx.drawImage(L.nameSprite,x1-COMPACT_SPRITE_PAD,nameY-L.nameSprite.height/2);
   drawHealthDots(x1+L.wName+gap,nameY,hp,dotR);
-  ctx.font=COMPACT_INFO_FONT;ctx.lineWidth=2.5;ctx.strokeText(info,x2,infoY);
-  ctx.fillStyle='rgba(255,255,255,0.7)';ctx.fillText(info,x2,infoY);
+  ctx.drawImage(L.infoSprite,x2-COMPACT_SPRITE_PAD,infoY-L.infoSprite.height/2);
   ctx.restore();
+}
+const COMPACT_SPRITE_PAD=4;
+function compactTextSprite(cv,text,font,size,lineWidth,color,textW){
+  const w=Math.ceil(textW)+COMPACT_SPRITE_PAD*2;const h=size*2;
+  if(!cv||cv.width!==w||cv.height!==h){cv=document.createElement('canvas');cv.width=w;cv.height=h}
+  const g=cv.getContext('2d');
+  g.clearRect(0,0,w,h);
+  g.textBaseline='middle';g.lineJoin='round';g.strokeStyle='rgba(5,20,30,0.6)';
+  g.font=font;g.lineWidth=lineWidth;g.strokeText(text,COMPACT_SPRITE_PAD,h/2);
+  g.fillStyle=color;g.fillText(text,COMPACT_SPRITE_PAD,h/2);
+  return cv;
 }
 
 // Sick emoji mapping - shown separately from behavior
@@ -6358,8 +6445,8 @@ function updateFish(f,dt,now){
         break;
       case 'schooling':
         // Reduce O(n²) schooling frequency on lower performance, reuse cached forces on skipped frames
-        if(performanceProfile.quality==='low'&&t%3!==0){applySchoolingCache(f);break}
-        if(performanceProfile.quality==='verylow'&&t%5!==0){applySchoolingCache(f);break}
+        if(performanceProfile.quality==='low'&&frameNo%3!==0){applySchoolingCache(f);break}
+        if(performanceProfile.quality==='verylow'&&frameNo%5!==0){applySchoolingCache(f);break}
         handleSchooling(f);
         break;
       case 'playful':
@@ -7286,6 +7373,7 @@ function handleRemoteCommand(data) {
                 minimalUi = appConfig.uiStyle === 'minimal';
                 document.body.classList.toggle('ui-minimal', minimalUi);
                 applyStyleLayout();
+                setQualityFromConfig(appConfig.quality);
                 // Handle viewport config
                 if(data.config.viewport) {
                     viewportConfig = data.config.viewport;
@@ -8898,15 +8986,15 @@ function drawRaceWinnerPopup(time) {
   const visGrootte = fishSize(fish, now);
 
   // Popup box (centered)
-  const boxW = Math.min(480, cv.width * 0.7);
+  const boxW = Math.min(480, fullW * 0.7);
   const minBoxH = 260;
   const maxBoxH = 420;
   const { size: visBannerGrootte, height: visBannerHoogte } = popupFishSize(fish, visGrootte, boxW, 280);
   const neededH = 18 + 30 + visBannerHoogte + 20 + 50 + 18;
   const boxH = Math.max(minBoxH, Math.min(maxBoxH, neededH));
 
-  const boxX = (cv.width - boxW) / 2;
-  const boxY = (cv.height - boxH) / 2;
+  const boxX = (fullW - boxW) / 2;
+  const boxY = (fullH - boxH) / 2;
   const pad = 18;
 
   // Subtiele schaduw
@@ -9076,7 +9164,10 @@ function regenerateDecor(){
   console.log('Nieuwe decoratie gegenereerd!');
 }
 
-let t=0;let lastListUpdate=0;let lastCooldownUpdate=0;let lastDecorUpdate=0;let lastBallStateSync=0;let frameScale=1;
+// t is animation time in 60ths of a second: it advances by 1 per frame at 60fps and by
+// more per frame when frames take longer, so animations keep their speed at any frame
+// rate. frameNo counts frames, for work that is spread over frames.
+let t=0;let frameNo=0;let lastListUpdate=0;let lastCooldownUpdate=0;let lastDecorUpdate=0;let lastBallStateSync=0;let frameScale=1;
 let fadeState='idle';let fadeAlpha=1;let fadeStartTime=0;
 const LIST_UPDATE_INTERVAL=5000;const COOLDOWN_UPDATE_INTERVAL=1000;const DECOR_UPDATE_INTERVAL=3600000;const BALL_STATE_SYNC_INTERVAL=10000; // Sync ball state every 10 seconds
 const FADE_DURATION=1500; // 1.5 seconds for each fade phase
@@ -9131,7 +9222,7 @@ if(!gameLoopStarted){
 // clock at callback start, which jitters with whatever ran before the callback.
 const frameTs=typeof rafTs==='number'?rafTs:frameStart;
 
-const now=Date.now();t++;
+const now=Date.now();frameNo++;
 measureFPS(); // Measure FPS for adaptive performance
 trackRafGap(frameTs);maybeSendPerfReport();
 
@@ -9140,6 +9231,7 @@ const dt=lastFrameTs?Math.max(0,Math.min(0.05,(frameTs-lastFrameTs)/1000)):1/60;
 // Framerate-independent movement: scale per-frame motion to a 60fps baseline.
 // dt is clamped above, so frameScale caps at 3 (prevents teleporting on very low FPS).
 frameScale=dt*60;
+t+=frameScale;
 updateLightLevel(dt);
 
 // Smooth interpolation for waterGreenness (fade effect)
@@ -9206,7 +9298,7 @@ for(let i=0;i<fishes.length;i++){
     continue;
   }
   // Update fish logic at reduced rate on low performance
-  if(t%updateRate===i%updateRate){
+  if(frameNo%updateRate===i%updateRate){
     updateFish(f,dt*updateRate,now);
   }else{
     // Still move fish smoothly even when logic updates are skipped

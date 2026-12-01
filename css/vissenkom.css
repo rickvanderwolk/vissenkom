@@ -6,7 +6,7 @@ body.light{background:#000;color:#0b1e2d}
 button{appearance:none;border:none;border-radius:10px;padding:8px 12px;font-weight:600;background:#50e3c2;color:#0b1e2d;cursor:pointer;box-shadow:0 4px 12px rgba(0,0,0,.25);transition:transform .05s ease, opacity .2s ease, filter .2s ease;font-size:13px}
 button:active{transform:translateY(1px)}
 button[disabled]{opacity:.45;filter:saturate(.2) brightness(.9);cursor:not-allowed}
-.top-banner{background:linear-gradient(135deg,#1a1a1a,#0a0a0a);backdrop-filter:blur(10px);padding:16px 20px;text-align:center;font-weight:700;font-size:16px;color:#e9f1f7;letter-spacing:.3px;box-shadow:0 2px 12px rgba(0,0,0,.5)}
+.top-banner{background:linear-gradient(135deg,#1a1a1a,#0a0a0a);padding:16px 20px;text-align:center;font-weight:700;font-size:16px;color:#e9f1f7;letter-spacing:.3px;box-shadow:0 2px 12px rgba(0,0,0,.5)}
 body.light .top-banner{background:linear-gradient(135deg,#2a2a2a,#1a1a1a);color:#e9f1f7}
 #tank{flex:1;position:relative;background:#000}
 canvas#c{position:absolute;inset:0;width:100%;height:100%;display:block;z-index:1}
@@ -46,3 +46,9 @@ body.qr-sign-on #cooldown{display:none}
 .qrbox #qrLink{display:block;text-decoration:none;cursor:pointer}
 .qrbox canvas{display:block;width:50%;margin:0 auto;aspect-ratio:1/1;border-radius:6px;box-shadow:0 4px 12px rgba(0,0,0,.25);background:#fff}
 .qrbox .caption{margin-top:4px;text-align:center;font-size:11px;opacity:.85}
+/* Quality 'low' and 'verylow': no blur behind panels and pills. Blurring a canvas that
+   changes every frame is costly on slow devices; a darker background keeps text readable */
+body.perf-lite .panel,body.perf-lite .pill{backdrop-filter:none}
+body.perf-lite.dark .panel,body.perf-lite.ui-minimal .panel,
+body.perf-lite.dark .pill:not(.status-warn):not(.status-danger),
+body.perf-lite.ui-minimal .pill:not(.status-warn):not(.status-danger){background:rgba(0,0,0,.55)}
