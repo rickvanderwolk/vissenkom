@@ -2,6 +2,7 @@ const WebSocket = require('ws');
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 
 // Game logic functions (loaded async)
 let gameLogic = null;
@@ -150,12 +151,27 @@ function getCurrentTheme() {
     return 'normal';
 }
 
+// Parse the request URL against a fixed base. The Host header is client input and
+// an invalid value would make new URL() throw; only path and query are needed here.
+function parseRequestUrl(req) {
+    try {
+        return new URL(req.url, 'http://localhost');
+    } catch (error) {
+        return null;
+    }
+}
+
 // Create HTTP server for serving files
 const server = http.createServer((req, res) => {
     let filePath = '';
 
     // Parse URL to handle query parameters
-    const parsedUrl = new URL(req.url, `http://${req.headers.host}`);
+    const parsedUrl = parseRequestUrl(req);
+    if (!parsedUrl) {
+        res.writeHead(400);
+        res.end('Bad request');
+        return;
+    }
     const pathname = parsedUrl.pathname;
 
     if (pathname === '/perf') {
@@ -926,8 +942,9 @@ function generateAccessCode() {
     // Disconnect all existing controllers before generating new code
     disconnectAllControllers();
 
-    // Generate 6-digit code
-    currentAccessCode = Math.floor(100000 + Math.random() * 900000).toString();
+    // 8 URL-safe characters (48 random bits): not guessable within the hour the
+    // code is valid, and short enough to keep the QR code coarse
+    currentAccessCode = crypto.randomBytes(6).toString('base64url');
     accessCodeExpiry = Date.now() + (60 * 60 * 1000); // 1 hour from now
 
     // Save to appState so it persists across restarts
@@ -981,7 +998,34 @@ loadEventLog();
 
 
 
+// Which commands each kind of client may send. The display reports what happens in
+// the tank; controllers ask for actions. Requests for data are open to both.
+const SHARED_COMMANDS = new Set(['getGameState', 'getConfig', 'getVersion', 'pong']);
+const DISPLAY_COMMANDS = new Set([
+    'reportPerf', 'reportPoop', 'reportWaterGreenness', 'fishCaught', 'fishDied',
+    'updateFishStats', 'raceFinished', 'ballGone', 'getStateHash', 'getAccessCode',
+    'getRecentActivity'
+]);
+const CONTROLLER_COMMANDS = new Set([
+    'feed', 'toggleLight', 'toggleDisco', 'togglePump', 'toggleHeating', 'cycleTheme',
+    'castFishingRod', 'cleanTank', 'refreshWater', 'startParty', 'tapGlass',
+    'addPlayBall', 'addFish', 'addMedicine', 'startRace', 'getStatus'
+]);
+
+function isCommandAllowed(command, fromClient) {
+    if (SHARED_COMMANDS.has(command)) return mainApps.has(fromClient) || controllers.has(fromClient);
+    if (DISPLAY_COMMANDS.has(command)) return mainApps.has(fromClient);
+    if (CONTROLLER_COMMANDS.has(command)) return controllers.has(fromClient);
+    return false;
+}
+
 function handleCommand(data, fromClient) {
+    if (!data || typeof data !== 'object' || typeof data.command !== 'string') return;
+    if (!isCommandAllowed(data.command, fromClient)) {
+        console.log('Commando geweigerd:', data.command);
+        return;
+    }
+
     if (data.command !== 'reportPerf') {
         console.log('Ontvangen commando:', data);
     }
@@ -1481,8 +1525,20 @@ function handleReportWaterGreenness(waterGreenness) {
     }
 }
 
+const MAX_FISH_NAME_LENGTH = 30;
+
 function handleAddFish(name, fromClient) {
-    if (!name || name.trim() === '') {
+    if (typeof name === 'string' && name.trim().length > MAX_FISH_NAME_LENGTH) {
+        if (fromClient) {
+            sendToClient(fromClient, {
+                type: 'error',
+                message: `Visnaam is te lang (maximaal ${MAX_FISH_NAME_LENGTH} tekens)`
+            });
+        }
+        return;
+    }
+
+    if (typeof name !== 'string' || name.trim() === '') {
         console.log('Ongeldige visnaam');
         if (fromClient) {
             sendToClient(fromClient, {
@@ -1911,18 +1967,24 @@ function sendStateHash(client) {
     logger.debug('State hash sent', hashData);
 }
 
-function handleFishDied(deadFish) {
-    console.log('Vis overleden:', deadFish.name);
+function handleFishDied(reported) {
+    if (!reported || typeof reported.name !== 'string') return;
+    console.log('Vis overleden:', reported.name);
 
     // Check if fish is already in deadLog (prevent duplicates)
-    const alreadyDead = appState.deadLog.some(d => d.name === deadFish.name);
+    const alreadyDead = appState.deadLog.some(d => d.name === reported.name);
     if (alreadyDead) {
-        console.log(`${deadFish.name} is al in deadLog, skip duplicate`);
+        console.log(`${reported.name} is al in deadLog, skip duplicate`);
         return;
     }
 
-    // Only set health to 0, preserve all other data
-    deadFish.health = 0;
+    // Only a fish that lives here can die; keep the server's own data for it
+    const livingFish = appState.fishes.find(f => f.name === reported.name);
+    if (!livingFish) {
+        console.log(`${reported.name} is geen levende vis, melding genegeerd`);
+        return;
+    }
+    const deadFish = { ...livingFish, diedAt: Date.now(), health: 0 };
 
     appState.deadLog.push(deadFish);
 
@@ -1941,14 +2003,15 @@ function handleFishDied(deadFish) {
 }
 
 function handleUpdateFishStats(fishName, stats) {
+    if (!stats || typeof stats !== 'object') return;
     const fish = appState.fishes.find(f => f.name === fishName);
     if (fish) {
         // Update fish statistics (non-health stats can be updated directly)
-        if (stats.eats !== undefined) fish.eats = stats.eats;
-        if (stats.lastEat !== undefined) fish.lastEat = stats.lastEat;
+        if (Number.isFinite(stats.eats) && stats.eats >= 0) fish.eats = stats.eats;
+        if (Number.isFinite(stats.lastEat)) fish.lastEat = stats.lastEat;
 
         // Update health if provided by client - use queue to prevent race conditions
-        if (stats.health !== undefined) {
+        if (Number.isFinite(stats.health)) {
             updateFishState(fishName, (fish) => {
                 fish.health = Math.min(100, Math.max(0, stats.health));
                 console.log(`${fishName} ate food - health increased to ${fish.health.toFixed(1)}%`);
@@ -2272,14 +2335,23 @@ function updateDiseaseSpread() {
 }
 
 // Create WebSocket server on the same HTTP server
-const wss = new WebSocket.Server({ server });
+// Optional: restrict who can be the display. Unset means anyone who opens / can be it.
+const DISPLAY_KEY = process.env.DISPLAY_KEY || '';
+
+// Incoming messages are small commands; the largest is the display's perf report
+const MAX_MESSAGE_BYTES = 16 * 1024;
+const wss = new WebSocket.Server({ server, maxPayload: MAX_MESSAGE_BYTES });
 
 // WebSocket connection handler
 wss.on('connection', (ws, req) => {
     console.log('Nieuwe client verbonden');
 
     // Parse URL for access code validation
-    const url = new URL(req.url, `http://${req.headers.host}`);
+    const url = parseRequestUrl(req);
+    if (!url) {
+        ws.close(1008, 'Bad request');
+        return;
+    }
     const providedCode = url.searchParams.get('code');
 
     // Determine client type based on URL or user agent
@@ -2327,6 +2399,17 @@ wss.on('connection', (ws, req) => {
         });
         sendFeedCooldownUpdate(ws);
     } else {
+        // With DISPLAY_KEY set, only a display that opens /?key=<DISPLAY_KEY> is accepted
+        if (DISPLAY_KEY && url.searchParams.get('key') !== DISPLAY_KEY) {
+            console.log('🚫 Display geweigerd: sleutel ontbreekt of klopt niet');
+            sendToClient(ws, {
+                error: 'display_key_invalid',
+                message: 'Display key ontbreekt of klopt niet'
+            });
+            setTimeout(() => ws.close(1008, 'Invalid display key'), 100);
+            return;
+        }
+
         // Check if there's already an active main app connection
         if (mainApps.size >= 1) {
             console.log('🚫 Tweede vissenkom verbinding geweigerd - er is al een actieve verbinding');
@@ -2350,13 +2433,6 @@ wss.on('connection', (ws, req) => {
     ws.on('message', (message) => {
         try {
             const data = JSON.parse(message);
-
-            // Mark this connection as a controller if it sends commands
-            if (data.command && !controllers.has(ws) && !mainApps.has(ws)) {
-                controllers.add(ws);
-                clientLastPong.set(ws, Date.now()); // Initialize heartbeat tracking
-                console.log('Client gemarkeerd als controller');
-            }
 
             handleCommand(data, ws);
         } catch (error) {
@@ -2388,7 +2464,10 @@ server.listen(PORT, async () => {
     console.log(`HTTP server luistert op poort ${PORT}`);
     console.log(`WebSocket server gestart op dezelfde poort`);
     console.log(`Data directory: ${DATA_DIR}`);
-    console.log(`Bezoek ${baseUrl} voor de vissenkom`);
+    console.log(`Bezoek ${baseUrl}${DISPLAY_KEY ? '/?key=<DISPLAY_KEY>' : ''} voor de vissenkom`);
+    if (publicDomain && !DISPLAY_KEY) {
+        console.log('⚠️ Geen DISPLAY_KEY ingesteld: iedereen met de URL kan het display openen als er geen display verbonden is');
+    }
     console.log(`Bezoek ${baseUrl}/controller voor de controller`);
 
     // Load game logic functions

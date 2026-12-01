@@ -1369,14 +1369,14 @@ function drawErrorPopup(){
 
   if(isAlreadyActive){
     // Already active error
-    ctx.fillText('Vissenkom al actief',boxX+boxW/2,boxY+pad);
+    ctx.fillText(displayKeyError?'Geen toegang':'Vissenkom al actief',boxX+boxW/2,boxY+pad);
 
     ctx.globalAlpha=0.7;
     ctx.font='400 16px system-ui,Segoe UI,Roboto,Arial';
-    ctx.fillText('Er is al een ander scherm actief',boxX+boxW/2,boxY+pad+32);
+    ctx.fillText(displayKeyError?'Dit scherm heeft een sleutel nodig':'Er is al een ander scherm actief',boxX+boxW/2,boxY+pad+32);
 
     ctx.font='400 14px system-ui,Segoe UI,Roboto,Arial';
-    ctx.fillText('Sluit dat scherm of herlaad deze pagina',boxX+boxW/2,boxY+pad+58);
+    ctx.fillText(displayKeyError?'Open de vissenkom met ?key=... in de url':'Sluit dat scherm of herlaad deze pagina',boxX+boxW/2,boxY+pad+58);
   }else{
     // Disconnected error
     ctx.fillText('Geen verbinding',boxX+boxW/2,boxY+pad);
@@ -7070,6 +7070,7 @@ let wsReconnectTimer = null; // Track reconnection timer for cleanup
 let wsConnected = false; // Track current connection status for UI
 let wsNextRetryAt = 0; // Timestamp when next retry will happen (0 = connecting now)
 let alreadyActiveError = false; // Track if vissenkom is already active elsewhere
+let displayKeyError = false; // The server refused this display: key missing or wrong
 
 // Safe WebSocket send with error handling
 function sendToServer(data) {
@@ -7094,7 +7095,10 @@ function initWebSocket() {
     try {
         const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
         const port = window.location.port ? `:${window.location.port}` : '';
-        ws = new WebSocket(`${protocol}//${window.location.hostname}${port}`);
+        // Pass on the optional display key from the page URL (/?key=...), see DISPLAY_KEY
+        const displayKey = new URLSearchParams(window.location.search).get('key');
+        const keyQuery = displayKey ? `/?key=${encodeURIComponent(displayKey)}` : '';
+        ws = new WebSocket(`${protocol}//${window.location.hostname}${port}${keyQuery}`);
 
         ws.onopen = function() {
             console.log('WebSocket verbonden met server');
@@ -7139,6 +7143,13 @@ function initWebSocket() {
                 // Handle vissenkom already active error
                 if (data.error === 'vissenkom_already_active') {
                     console.log('🚫 Vissenkom al actief elders:', data.message);
+                    showVisssenkomAlreadyActiveError(data.message);
+                    return;
+                }
+
+                // Handle a missing or wrong display key (server has DISPLAY_KEY set)
+                if (data.error === 'display_key_invalid') {
+                    displayKeyError = true;
                     showVisssenkomAlreadyActiveError(data.message);
                     return;
                 }

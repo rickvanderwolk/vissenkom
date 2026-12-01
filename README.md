@@ -122,6 +122,20 @@ Beschikbare opties:
 | `diseaseRate` | Extra gezondheidsverlies per 10 minuten bij ziekte zonder medicijnen | `0.083` |
 | `viewport` | Object met `offsetTop`, `offsetBottom`, `offsetLeft`, `offsetRight` om het zichtbare gebied aan te passen (handig voor schermen met randen) | `0` voor alle waarden |
 
+### Display beveiligen (optioneel)
+
+Standaard kan iedereen die de URL opent het display zijn, zolang er nog geen display verbonden is. Wil je dat niet (bijvoorbeeld op een publiek domein), zet dan de omgevingsvariabele `DISPLAY_KEY` op een zelfgekozen geheime waarde en open de vissenkom met die waarde in de URL:
+
+```
+DISPLAY_KEY=mijn-geheim npm start
+```
+
+```
+http://localhost:3000/?key=mijn-geheim
+```
+
+Op Railway zet je `DISPLAY_KEY` bij je service onder **Variables**. Zonder `DISPLAY_KEY` werkt alles zoals altijd.
+
 ## Credits
 
 Geluidseffecten:
