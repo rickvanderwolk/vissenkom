@@ -1,6 +1,6 @@
 {
   "name": "vissenkom",
-  "version": "0.36.0",
+  "version": "0.37.0",
   "description": "Vissenkom applicatie met WebSocket controller",
   "main": "server.js",
   "scripts": {
